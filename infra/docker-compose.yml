@@ -1,0 +1,23 @@
+# mesh-lora Docker Compose
+#
+# Phase 1: this file only contains the pico-build toolchain (developer-only).
+# Production services (radio, gateway, web, ml, postgres, vault, caddy)
+# will be added as they are implemented per docs/PRD.md §10.
+#
+# All builds run inside Docker per AGENTS.md `docker-testing` skill.
+
+services:
+  pico-build:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.pico-toolchain
+      args:
+        - PICO_SDK_VERSION=2.0.0
+    image: mesh-lora/pico-build:2.0.0
+    container_name: mesh-lora-pico-build
+    volumes:
+      - ..:/work
+    working_dir: /work
+    command: ["--help"]
+    # Drop privileges since this is a build tool that only writes to the bind mount.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
