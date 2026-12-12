@@ -137,17 +137,18 @@ This project deviates from the standard engineering stack in several places (see
 
 ## Stack overrides
 
-- **Backend is C++20, not Node.** The radio and ML services are C++20 with `liburing` for async I/O. Node/TypeScript is used only for the WebSocket gateway (`apps/gateway/`), the web UI (`apps/web/`), and the Telegram bot (`apps/telegram/`). Do not add new business logic in TypeScript on the radio/ML paths.
-- **Hand-rolled HTTP.** C++ services expose HTTP via a small liburing-based parser (~200 lines). Do not introduce `cpp-httplib`, `Boost.Beast`, `uWebSockets`, or other HTTP frameworks on the C++ side. Memory budget and observability are the reason.
+- **Backend is C++20, not Node.** All backend services (`apps/web/`, `apps/gateway/`, `apps/radio/`, `apps/ml/`, `apps/agent/`, `apps/telegram/`) are C++20 with `liburing` for async I/O. The only TypeScript surfaces are: (1) the Vite frontend build at `apps/web-frontend/` which is compiled once at image-build time, and (2) any future test fixtures. No Node/Bun/Deno in the production path. The `apps/llm/` service is a llama.cpp container (not Node, not Python).
+- **Shared HTTP library.** All C++ services share a common hand-rolled HTTP/1.1 parser (~200 lines) from `libs/cpp_http/`. WebSocket framing (RFC 6455) is also hand-rolled in a shared library (`libs/cpp_ws/`). Telegram Bot API access is hand-rolled in `libs/cpp_telegram/`. Do not introduce `cpp-httplib`, `Boost.Beast`, `uWebSockets`, or other HTTP/WS frameworks. Memory budget and observability are the reason.
+- **Frontend is static assets.** The web UI source lives in `apps/web-frontend/` (TypeScript + Vite + Tailwind). It is built once at Docker image build time to `apps/web/public/`. The `apps/web/` C++ binary serves these static files at runtime via `sendfile(2)`. The Vite dev server (`npm run dev`) is used only during frontend development, not in production.
 - **No Python in the runtime path.** No `scikit-learn`, no `pandas`, no `numpy`. The ML pipeline is from-scratch C++. This is a hard rule.
-- **Persistence is Postgres, not MongoDB.** Data model lives in `docs/PRD.md §6`. The TypeScript contract pattern in the standard engineering section still applies — schemas live in `contract/`.
+- **Persistence is Postgres, not MongoDB.** Data model lives in `docs/PRD.md §6`.
+- **Contract pattern (C++ backend).** The canonical API contract lives as C++ headers in `contract/*.h` (structs with `NLOHMANN_DEFINE_TYPE_INTRUSIVE` for JSON serialization). A hand-maintained TypeScript mirror lives in `contract/web/` for the Vite frontend to import types from. No code generation; hand-copy changes as needed.
 - **Tenant model is single-tenant for P1/P2.** Multi-tenant is deferred to P3. Tables still carry an `organizationId` column and an index on `(organizationId, deletedAt, …)` for forward compatibility.
 - **Soft delete everywhere.** Postgres tables have `deleted_at TIMESTAMPTZ`. Hard deletes require explicit user approval.
 
 ## Logging and observability
 
-- C++ services use a custom structured logger (header at `apps/radio/include/structured_log.h` and `apps/ml/include/structured_log.h`) emitting NDJSON with `{request_id, user_id, action, ts, level, msg, fields}`. No raw `std::cout` / `printf` in committed code; lint rule `rg -n 'std::cout|printf' apps/` must return zero matches outside test fixtures.
-- TypeScript services use `pino` with the same field names. JSON output only; no `console.log`.
+- C++ services use a shared structured logger at `libs/cpp_log/` emitting NDJSON with `{request_id, user_id, action, ts, level, msg, fields}`. No raw `std::cout` / `printf` in committed code; lint rule `rg -n 'std::cout|printf' apps/` must return zero matches outside test fixtures.
 - Logging vendor: **local NDJSON to stdout, scraped by `docker logs`**. No external log shipper in P1.
 - All loggers run output through a redactor (regex list from `secret-hygiene` skill) before writing.
 
@@ -186,6 +187,6 @@ This project deviates from the standard engineering stack in several places (see
 ## Verification
 
 - All builds, tests, lint, type checks run inside Docker (per `docker-testing` skill). C++ services use a `Dockerfile.cmake` pattern: container with g++-12, liburing-dev, libpqxx-dev, libtflite-dev, ninja.
-- TypeScript services use the standard Node 20 container.
+- The Vite frontend build runs in a Node 20 container at image-build time only. Runtime artifacts are static files mounted into `apps/web/`.
 - Postgres tests use a throwaway container (`postgres:16-alpine` started via `docker compose run --rm postgres-test`).
 - No toolchain installs on the host machine.

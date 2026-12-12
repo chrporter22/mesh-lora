@@ -1,6 +1,9 @@
 # mesh-lora Docker Compose
 #
-# Phase 1: this file only contains the pico-build toolchain (developer-only).
+# Build tools:
+#   - pico-build: ARM Cortex-M0+ toolchain for Raspberry Pi Pico firmware
+#   - cpp-build: C++20 toolchain for apps/radio, apps/gateway, apps/web, libs/, contract/
+#
 # Production services (radio, gateway, web, ml, postgres, vault, caddy)
 # will be added as they are implemented per docs/PRD.md §10.
 #
@@ -19,5 +22,16 @@ services:
       - ..:/work
     working_dir: /work
     command: ["--help"]
-    # Drop privileges since this is a build tool that only writes to the bind mount.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+  cpp-build:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.cpp
+    image: mesh-lora/cpp-build:latest
+    container_name: mesh-lora-cpp-build
+    volumes:
+      - ..:/work
+    working_dir: /work
+    command: ["--help"]
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"

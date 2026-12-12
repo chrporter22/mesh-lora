@@ -14,12 +14,16 @@ pico_sdk_init()
 
 add_executable(pico_sensor
     src/main.cpp
+    src/bme680.h
+    src/bme680.cpp
 )
 
 target_link_libraries(pico_sensor
     pico_stdlib
     hardware_i2c
 )
+
+target_include_directories(pico_sensor PRIVATE src ..)
 
 pico_enable_stdio_usb(pico_sensor 1)
 pico_enable_stdio_uart(pico_sensor 0)
