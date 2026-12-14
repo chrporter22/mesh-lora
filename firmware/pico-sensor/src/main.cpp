@@ -36,13 +36,13 @@ int main() {
     // Setting function here pins the GPIO so the BME680 driver can't
     // accidentally reassign it.
     gpio_set_function(SENSOR_UART_TX_PIN, GPIO_FUNC_UART);
-    uart_init(uart0, 115200);
+    uart_init(uart0, 921600);
 
     gpio_init(LED_PIN);
     gpio_set_dir(LED_PIN, GPIO_OUT);
 
     printf("I2C initialized: SDA=GP%d, SCL=GP%d, baud=%u\r\n", I2C_SDA, I2C_SCL, I2C_BAUD);
-    printf("UART0 TX: GP%d baud=115200 ($ENV lines)\r\n", SENSOR_UART_TX_PIN);
+    printf("UART0 TX: GP%d baud=921600 ($ENV lines)\r\n", SENSOR_UART_TX_PIN);
 
     bme680_t sensor;
     if (!bme680_init(&sensor, i2c0, BME680_I2C_ADDR_PRIMARY)) {

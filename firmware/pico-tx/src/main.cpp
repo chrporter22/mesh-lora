@@ -23,8 +23,9 @@ int main() {
     if (lora_psk_is_placeholder()) {
         printf("PSK: PLACEHOLDER (all zeros) — set LORA_PSK_HEX=<64 hex> at build time.\r\n");
     } else {
-        printf("PSK: loaded (%u non-zero bytes)\r\n",
-               (unsigned)(32u - 0u));  // never zero
+        uint32_t nonzero = 0;
+        for (size_t i = 0; i < 32; i++) if (LORA_PSK[i] != 0) nonzero++;
+        printf("PSK: loaded (%u non-zero bytes)\r\n", (unsigned)nonzero);
     }
 
 #if RADIO_SILENT

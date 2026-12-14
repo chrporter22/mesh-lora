@@ -21,6 +21,7 @@ add_executable(pico_sensor
 target_link_libraries(pico_sensor
     pico_stdlib
     hardware_i2c
+    -u _printf_float
 )
 
 target_include_directories(pico_sensor PRIVATE src ..)

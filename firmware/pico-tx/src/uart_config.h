@@ -23,9 +23,10 @@
 
 // UART used to receive $ENV lines from Pico B (the sensor Pico).
 // Per PRD §10 Phase 1 the sensor ↔ TX link is on UART1.
+// Pico B GP0 → Pico A GP4 (per GPIO map decision).
 #define SENSOR_UART        uart1
-#define SENSOR_UART_TX_PIN 4
-#define SENSOR_UART_RX_PIN 5
+#define SENSOR_UART_TX_PIN 5
+#define SENSOR_UART_RX_PIN 4
 #define SENSOR_UART_BAUD   921600
 
 // WaveShare HAT AT command protocol:

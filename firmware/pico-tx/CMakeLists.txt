@@ -62,6 +62,7 @@ target_link_libraries(pico_tx
     mbedtls
     mbedx509
     mbedcrypto
+    -u _printf_float
 )
 
 pico_enable_stdio_usb(pico_tx 1)
