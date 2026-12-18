@@ -23,5 +23,13 @@ target_include_directories(cpp_log PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-# pthread for gettid() in the structured-log prefix when caller wants it.
-target_link_libraries(cpp_log PUBLIC pthread)
+find_package(Threads REQUIRED)
+
+# Threads::Threads for gettid() in the structured-log prefix when caller wants it.
+target_link_libraries(cpp_log PUBLIC Threads::Threads)
+
+if(BUILD_TESTING)
+    add_executable(test_log tests/test_log.cpp)
+    target_link_libraries(test_log PRIVATE cpp_log)
+    add_test(NAME cpp_log COMMAND test_log)
+endif()

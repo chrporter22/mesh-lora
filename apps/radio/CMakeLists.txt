@@ -26,14 +26,15 @@ target_include_directories(radio PRIVATE
     ${CMAKE_SOURCE_DIR}/libs/cpp_log/include
     ${CMAKE_SOURCE_DIR}/libs/cpp_http/include
     ${CMAKE_SOURCE_DIR}/contract
+    ${PQXX_INCLUDE_DIRS}
 )
 
 target_link_libraries(radio PRIVATE
     cpp_log
     cpp_http
     uring
-    pqxx
-    pthread
+    ${PQXX_LIBRARIES}
+    Threads::Threads
 )
 
 # Stub: real link list lands when the service is implemented.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 
@@ -20,9 +21,12 @@
 //   { t: 'incident';          data: IncidentView }
 //   { t: 'notification';      data: NotificationView }
 //
-// The C++ side uses std::variant with the same shape. Wire encoding uses
-// `to_json` / `from_json` (nlohmann/json or hand-rolled) so the JSON wire
-// format matches the TS shape exactly.
+// The C++ side models this as a single struct with a `kind` discriminator
+// and one member per payload variant. All members are present so a single
+// Envelope can carry any of the seven wire shapes; only `kind` says which
+// member is meaningful. Wire encoding uses `to_json` / `from_json`
+// (nlohmann/json or hand-rolled) so the JSON wire format matches the TS
+// shape exactly.
 
 namespace contract {
 

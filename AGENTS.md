@@ -158,6 +158,8 @@ This project deviates from the standard engineering stack in several places (see
 - All secrets referenced in code by **name only** (e.g. `vault.read('secret/telegram/bot_token')`), never by value.
 - WebSocket auth: short-lived JWT (15 min) issued by `apps/gateway` after bcrypt check against Vault-stored hash.
 - Service-to-service: **mTLS** via Caddy-issued certs from a local CA. Certs rotated every 30 d.
+- Browser-facing TLS (today): Caddy serves with `tls internal` (Caddy's built-in CA) — self-signed, LAN-only. One-time browser warning. See PRD §9 "Browser-facing TLS" for the full two-tier model and the ACME-ready commented block.
+- External access: **SSH tunnel only.** No Tailscale HTTPS, no public domain, no public IP. Caddy binds to the LAN interface and loopback; the home router has no inbound port-forward. Friend-sharing workflow is `ssh -L 8443:localhost:443 you@<pi-lan-ip>` from the friend's laptop; SSH provides wire encryption.
 - Frontend bundle (Vite): no `VITE_*` / public env var holds a secret. Public config only.
 - Postgres RLS enabled on all tables from day one with a permissive stub; policies tighten in P3.
 

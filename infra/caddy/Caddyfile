@@ -1,0 +1,63 @@
+{
+    # admin email — only consulted when the ACME block below is uncommented
+    # (Let's Encrypt notifies this address on cert renewal failures).
+    # Harmless for the self-signed default.
+    email ops@local
+
+    # acme_ca lets you override the ACME directory (e.g. staging) when testing
+    # the ACME block. Uncomment + flip only when actively working on the
+    # future public-cert path.
+    # acme_ca https://acme-staging-v02.api.letsencrypt.org/directory
+}
+
+# --------------------------------------------------------------------------
+# Active site — LAN + SSH-tunnel access
+#
+# Caddy serves with `tls internal`, which uses its own built-in CA. The
+# browser shows a one-time warning; users accept once and forget about it.
+#
+# Friend-sharing path: `ssh -L 8443:localhost:443 you@<pi-lan-ip>` from the
+# friend's laptop. Browser hits https://localhost:8443. SSH provides wire
+# encryption; the cert warning still fires once on the friend's machine.
+#
+# No public DNS, no public IP, no certbot, no Python.
+# --------------------------------------------------------------------------
+localhost, mesh-lora, mesh-lora.local, pi5, *.local {
+    reverse_proxy apps-web:8080
+    tls internal
+}
+
+# --------------------------------------------------------------------------
+# Gateway WebSocket endpoint — same cert, separate site block so the
+# reverse-proxy target is unambiguous.
+# --------------------------------------------------------------------------
+localhost:444, mesh-lora:444, mesh-lora.local:444 {
+    reverse_proxy apps-gateway:8080
+    tls internal
+}
+
+# --------------------------------------------------------------------------
+# Future ACME block — uncomment + customize when a public domain exists.
+#
+# Steps to flip (see ../caddy/README.md for the full runbook):
+#   1. Buy a domain on a registrar that exposes a DNS API Caddy supports
+#      (Cloudflare, Route53, Porkbun, GoDaddy, DuckDNS, Gandi, Namecheap, ...).
+#   2. Rebuild the Caddy image with `--with github.com/caddy-dns/<provider>`.
+#   3. Populate `secret/caddy/dns_api_token` in Vault; mount it at
+#      /run/secrets/caddy/dns_api_token (tmpfs, read-once at Caddy startup).
+#   4. Replace the site blocks above with the block below, updating
+#      `<provider>` and the hostname.
+# --------------------------------------------------------------------------
+# mesh.yourdomain.com {
+#     reverse_proxy apps-web:8080
+#     tls {
+#         dns <provider> {file_system.ReadFile "/run/secrets/caddy/dns_api_token"}
+#     }
+# }
+#
+# mesh.yourdomain.com:444 {
+#     reverse_proxy apps-gateway:8080
+#     tls {
+#         dns <provider> {file_system.ReadFile "/run/secrets/caddy/dns_api_token"}
+#     }
+# }

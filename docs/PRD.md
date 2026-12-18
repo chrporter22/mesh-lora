@@ -91,7 +91,7 @@ mesh-lora/
 | `telegram` (P3) | C++20, liburing, libpqxx, libcurl | Long-poll `getUpdates` over HTTPS, inbound message handling, slash commands, outbound notification delivery. Bot token pulled from Vault at startup. Routes all LLM-touching requests to `agent`. |
 | `llm` (P3) | llama.cpp HTTP server in container | OpenAI-compat `/v1/chat/completions`. Runs Qwen2.5-Coder-3B-Instruct Q4_K_M. No Vault access. |
 | `vault` | hashicorp/vault | KV v2, AppRole auth, tokens via Docker network only |
-| `caddy` | Caddy 2 | TLS termination, JWT verification, reverse proxy to `web`/`gateway` only |
+| `caddy` | Caddy 2 | Reverse proxy to `web`/`gateway` only; serves browser-facing cert (`tls internal` Caddy CA, self-signed, LAN-only) and issues service-to-service mTLS certs from a local CA. ACME + DNS-01 ACME block commented out for future. |
 
 ### Hand-rolled HTTP rule
 
@@ -144,6 +144,26 @@ Up to 8 subchannels, indexed 0–7. Each is a `(name, psk_32B)` tuple stored in 
 ## 6. Data model (Postgres)
 
 ```sql
+-- Auth (P1; PRD §9 user login). Single-tenant for P1/P2; multi-tenant
+-- deferred to P3. organization_id is a stub column set to a single
+-- constant for P1/P2 and indexed in step 6 alongside (organization_id,
+-- deleted_at, ...) once multi-tenant policy lands.
+CREATE TABLE users (
+  id              BIGSERIAL PRIMARY KEY,
+  username        TEXT UNIQUE NOT NULL,
+  bcrypt_hash     TEXT NOT NULL,         -- $2b$<cost>$<salt><hash> from glibc crypt_r
+  organization_id TEXT NOT NULL DEFAULT 'org_default',
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_login_at   TIMESTAMPTZ,
+  deleted_at      TIMESTAMPTZ
+);
+CREATE INDEX users_org_idx ON users (organization_id, deleted_at) WHERE deleted_at IS NULL;
+
+-- RLS enabled from day one with a permissive stub; policies tighten in
+-- P3 when auth lands and the JWT subject drives per-user visibility.
+ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+CREATE POLICY users_permissive ON users FOR ALL USING (true) WITH CHECK (true);
+
 CREATE TABLE packets (
   id              BIGSERIAL PRIMARY KEY,
   received_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -382,6 +402,25 @@ type Envelope =
 - UI → gateway (`/ws`): JWT in `Authorization: Bearer`. Gateway verifies with key from Vault.
 - Service-to-service: mTLS via Caddy-generated certs (one CA, one cert per service, rotated every 30 d).
 - Vault auth: AppRole. Each service gets a wrapped token at start. Tokens are never written to disk; they live in `/run/secrets/<service>/token` (tmpfs).
+
+### Browser-facing TLS
+
+Caddy handles two distinct cert concerns; they are not the same cert and are managed separately:
+
+- **Browser-facing cert (today).** Caddy serves a cert from its own internal CA (`tls internal` directive). Works for any LAN hostname (`mesh-lora`, `mesh-lora.local`, `pi5`, etc.). Browser shows a one-time warning; the user accepts once. Zero cost, zero third-party dependency, zero public exposure.
+- **Browser-facing cert (future, ACME-ready).** The Caddyfile ships a commented-out ACME block using DNS-01 challenge. Activating it requires (a) a public domain on a registrar that exposes a DNS API Caddy supports, (b) rebuilding the Caddy image with `--with github.com/caddy-dns/<provider>` baked in, (c) populating `secret/caddy/dns_api_token` in Vault, (d) uncommenting the block. No architectural rework — only config + image rebuild when/if the project needs public exposure.
+
+**External access path: SSH tunnel only.** Friend-sharing is via `ssh -L 8443:localhost:443 you@<pi-lan-ip>` from the friend's laptop. The browser hits `https://localhost:8443`; SSH provides wire encryption; the self-signed cert warning fires once on the friend's machine and is accepted. The Pi 5 has no inbound ports forwarded on the home router; Caddy binds only to the LAN interface and to loopback.
+
+### Two-tier cert model summary
+
+| Cert | Issuer | Audience | Today | Future |
+|---|---|---|---|---|
+| Browser-facing | Caddy internal CA (self-signed) | User's browser, friend's browser (via SSH tunnel) | active | stays as fallback if ACME flip reverses |
+| Service-to-service | Caddy local CA, rotated 30 d | Inter-service calls on the `internal` Docker network | active | unchanged |
+| Public-facing (ACME + DNS-01) | Let's Encrypt / ZeroSSL | Public internet browsers | inactive, Caddyfile ready | flips on if a domain is ever purchased |
+
+No `certbot`, no Python, no Cloudflare dependency in any mode. Caddy's Go-native ACME client is used when the ACME block is active.
 
 ### Secrets
 - Stored only in Vault KV v2.
@@ -1090,7 +1129,7 @@ The following capabilities are deliberately deferred to P4 (post-launch):
 - OQ2. Confirm preferred Postgres version (recommend 16).
 - OQ3. Confirm Vault (recommend `hashicorp/vault:1.16`) vs Bitnami Sealed Secrets for the secrets manager.
 - OQ4. Multi-tenant in P3? (Recommendation: no, single-tenant.)
-- OQ5. WebSocket auth: local-only behind Caddy mTLS, or expose via Tailscale? (Recommendation: Tailscale for the user; Caddy mTLS for service-to-service.)
+- OQ5. ~~WebSocket auth: local-only behind Caddy mTLS, or expose via Tailscale?~~ **Resolved 2026-12-17 → local-only with SSH-tunnel opt-in for one friend; no Tailscale HTTPS, no public DNS, no public IP. See `.ai/decisions/lorawan-mesh/2026-12-17--caddy-self-signed-ssh-tunnel-only.md`.**
 - OQ6. Channel rotation UI in P1 or P2? (Recommendation: P2 — P1 ships with one hard-coded channel.)
 
 ## 13. Definition of done (per phase)

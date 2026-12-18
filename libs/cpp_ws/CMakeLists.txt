@@ -24,3 +24,9 @@ target_include_directories(cpp_ws PUBLIC
 )
 
 target_link_libraries(cpp_ws PUBLIC cpp_http ssl crypto)
+
+if(BUILD_TESTING)
+    add_executable(test_frame tests/test_frame.cpp)
+    target_link_libraries(test_frame PRIVATE cpp_ws cpp_http)
+    add_test(NAME cpp_ws_frame COMMAND test_frame)
+endif()

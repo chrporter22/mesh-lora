@@ -25,6 +25,7 @@ target_include_directories(gateway PRIVATE
     ${CMAKE_SOURCE_DIR}/libs/cpp_http/include
     ${CMAKE_SOURCE_DIR}/libs/cpp_ws/include
     ${CMAKE_SOURCE_DIR}/contract
+    ${PQXX_INCLUDE_DIRS}
 )
 
 target_link_libraries(gateway PRIVATE
@@ -32,6 +33,6 @@ target_link_libraries(gateway PRIVATE
     cpp_http
     cpp_ws
     uring
-    pqxx
-    pthread
+    ${PQXX_LIBRARIES}
+    Threads::Threads
 )

@@ -3,10 +3,17 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <stdexcept>
 
 namespace cpp_http {
 
 namespace {
+
+// Limits. Sized for the dashboard use case (small JSON bodies, modest header
+// counts). Anything bigger is rejected — these bounds are what protect us
+// from resource exhaustion by a hostile peer.
+constexpr size_t kMaxHeaderBytes   = 64 * 1024;
+constexpr size_t kMaxBodyBytes     = 1  * 1024 * 1024;
 
 std::string to_lower(std::string_view s) {
     std::string out(s);
@@ -73,12 +80,27 @@ void Parser::reset() {
 
 ParseResult Parser::feed(const char* buf, size_t len) {
     ParseResult r;
+    const size_t pre_append = buffer_.size();
     buffer_.append(buf, len);
+
+    // Roll over automatically when a new request arrives on a keep-alive
+    // connection. The previous request's bytes were already trimmed off the
+    // buffer when we entered DONE; this just resets the request-scoped state.
+    if (state_ == State::DONE) {
+        reset();
+    }
 
     // Request line.
     if (state_ == State::REQ_LINE) {
         auto eol = buffer_.find("\r\n");
-        if (eol == std::string::npos) return r;
+        if (eol == std::string::npos) {
+            if (buffer_.size() > kMaxHeaderBytes) {
+                r.error = true;
+                r.error_message = "request line too long";
+                return r;
+            }
+            return r;
+        }
         std::string_view line(buffer_.data(), eol);
         std::string_view method_str, rest;
         {
@@ -103,6 +125,11 @@ ParseResult Parser::feed(const char* buf, size_t len) {
     // Headers.
     if (state_ == State::HEADERS) {
         while (true) {
+            if (buffer_.size() > kMaxHeaderBytes) {
+                r.error = true;
+                r.error_message = "headers too large";
+                return r;
+            }
             auto eol = buffer_.find("\r\n");
             if (eol == 0) {
                 buffer_.erase(0, 2);
@@ -117,7 +144,22 @@ ParseResult Parser::feed(const char* buf, size_t len) {
             std::string val = std::string(trim(line.substr(colon + 1)));
             request_.headers[key] = val;
             if (key == "content-length") {
-                content_length_ = static_cast<size_t>(std::stoul(val));
+                try {
+                    content_length_ = static_cast<size_t>(std::stoul(val));
+                } catch (const std::invalid_argument& e) {
+                    r.error = true;
+                    r.error_message = std::string("bad content-length: ") + e.what();
+                    return r;
+                } catch (const std::out_of_range& e) {
+                    r.error = true;
+                    r.error_message = std::string("content-length out of range: ") + e.what();
+                    return r;
+                }
+                if (content_length_ > kMaxBodyBytes) {
+                    r.error = true;
+                    r.error_message = "content-length exceeds body cap";
+                    return r;
+                }
             }
             if (key == "transfer-encoding" && val.find("chunked") != std::string::npos) {
                 chunked_ = true;
@@ -144,7 +186,12 @@ ParseResult Parser::feed(const char* buf, size_t len) {
     if (state_ == State::DONE) {
         r.request  = request_;
         r.complete = true;
-        r.consumed = len;  // caller may have more bytes; we only consumed this request.
+        // Bytes consumed from THIS feed's input. With keep-alive the
+        // caller's next feed() will pick up whatever is left in buffer_
+        // via the auto-reset path above; consumed tells the caller how
+        // many of THIS call's bytes were absorbed (so a partial-parse
+        // case is also well-defined).
+        r.consumed = (pre_append + len) - buffer_.size();
     }
     return r;
 }

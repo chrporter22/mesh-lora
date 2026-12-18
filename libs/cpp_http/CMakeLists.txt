@@ -28,3 +28,17 @@ target_include_directories(cpp_http PUBLIC
 )
 
 target_link_libraries(cpp_http PUBLIC uring)
+
+if(BUILD_TESTING)
+    add_executable(test_parser tests/test_parser.cpp)
+    target_link_libraries(test_parser PRIVATE cpp_http)
+    add_test(NAME cpp_http_parser COMMAND test_parser)
+
+    add_executable(test_response tests/test_response.cpp)
+    target_link_libraries(test_response PRIVATE cpp_http)
+    add_test(NAME cpp_http_response COMMAND test_response)
+
+    add_executable(test_server tests/test_server.cpp)
+    target_link_libraries(test_server PRIVATE cpp_http)
+    add_test(NAME cpp_http_server COMMAND test_server)
+endif()

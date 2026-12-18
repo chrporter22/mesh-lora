@@ -1,6 +1,6 @@
 # Mesh LoRa — LoRaWAN Mesh + Live Drift Detection
 
-A two-node raw-LoRa mesh on US915 with a C++20 radio pipeline, TypeScript real-time dashboard, and a from-scratch ML pipeline (eigen/PCA/Hotelling T² → TF Lite) running on a Pi 5 NVMe. See [`docs/PRD.md`](docs/PRD.md) for full requirements, architecture, and phase plan.
+A two-node raw-LoRa mesh on US915 with a fully C++20 backend (liburing async I/O, shared `cpp_http` / `cpp_ws` / `cpp_log` libraries), a Vite + React dashboard built once into static assets and served by the C++ web server, and a from-scratch ML pipeline (eigen/PCA/Hotelling T² → TF Lite) running on a Pi 5 NVMe. See [`docs/PRD.md`](docs/PRD.md) for full requirements, architecture, and phase plan.
 
 ## Quick start (Phase 1)
 
@@ -174,24 +174,42 @@ On the Pico side, flash the firmware (see `firmware/`), and you should see incom
 ```
 mesh-lora/
 ├── apps/
-│   ├── web/                # TS + Vite + Tailwind SPA
-│   ├── gateway/            # TS Node WebSocket fan-out
-│   ├── radio/              # C++20 liburing SX1262 driver
-│   ├── ml/                 # C++20 ML: eigen, PCA, T², TF Lite
-│   ├── llm/                # Phase 3: llama.cpp + Qwen
-│   └── telegram/           # Phase 3: polling bot
+│   ├── web/                # C++20 + liburing HTTP server; serves Vite build + REST API
+│   ├── web-frontend/       # TS + Vite + Tailwind SPA source, built once at image-build time
+│   ├── gateway/            # C++20 + liburing WebSocket server (hand-rolled RFC 6455), JWT auth, fan-out
+│   ├── radio/              # C++20 + liburing SX1262 HAT UART-AT driver → Postgres
+│   ├── ml/                 # C++20 + liburing ML: eigen, PCA, T², TF Lite
+│   ├── agent/              # P3: C++20 + liburing, Qwen orchestration, tool allowlist
+│   ├── telegram/           # P3: C++20 + liburing polling bot, Telegram Bot API client
+│   └── llm/                # P3: llama.cpp container, OpenAI-compat HTTP
 ├── firmware/
-│   ├── pico-tx/            # C++ Pico SDK, SX1262 TX
-│   └── pico-sensor/        # C++ Pico SDK, BME680 → UART
+│   ├── pico-tx/            # C++ Pico SDK, AT forwarder to breadboard HAT
+│   └── pico-sensor/        # C++ Pico SDK, BME680 over I2C, UART to pico-tx
+├── libs/                   # linked C++ libraries shared across services
+│   ├── cpp_http/           # hand-rolled HTTP/1.1 parser + liburing async server
+│   ├── cpp_ws/             # hand-rolled RFC 6455 WebSocket frame codec
+│   ├── cpp_log/            # NDJSON structured logger with redactor
+│   └── cpp_telegram/       # hand-rolled HTTPS client for Telegram Bot API
 ├── infra/
-│   ├── docker-compose.yml  # all services
-│   ├── caddy/              # reverse proxy config
-│   └── vault/              # secrets manager (initial setup)
-├── contract/               # shared TypeScript types
+│   ├── docker-compose.yml  # all services + reverse proxy + vault
+│   ├── caddy/              # reverse proxy, mTLS to internal services
+│   └── vault/              # secrets manager config + policies
+├── contract/               # C++ headers (canonical) + TS mirror at contract/web/ for Vite frontend
 ├── docs/
 │   └── PRD.md              # this document's deep dive
 └── .ai/                    # memory (per AGENTS.md)
 ```
+
+## Backend stack & shared code
+
+Every backend service is **C++20 + liburing** — there is no Node, Bun, or Deno in the runtime path. The five (six, with P3) services (`radio`, `gateway`, `web`, `ml`, and P3 `agent` / `telegram`) are independent containers that share infrastructure through two top-level trees:
+
+- **`libs/`** — linked C++ libraries. `cpp_http` (HTTP/1.1 parser + liburing async server), `cpp_ws` (RFC 6455 WebSocket frame codec), `cpp_log` (NDJSON structured logger with redactor), `cpp_telegram` (hand-rolled HTTPS client for the Telegram Bot API). Each is a real CMake target with its own test target.
+- **`contract/`** — header-only C++ types: envelopes, request/response DTOs, WebSocket message shapes. Services `#include "contract/<x>.h"` directly. A hand-maintained TS mirror at `contract/web/` covers the Vite frontend; no codegen, no `package.json` in `contract/`.
+
+The split matters: `libs/` is *behavior* (code that does work, with implementation, deps, and runtime cost), `contract/` is *shape* (header-only wire types, dependency-free, cheap to include). Combining them would force every service to link infrastructure it doesn't need just to include a type it does need.
+
+The HTTP and WebSocket stacks are hand-rolled (no `cpp-httplib`, no `Boost.Beast`, no `uWebSockets`) to keep the I/O path observable and the Pi 5 memory budget predictable. See PRD §4 for the full rationale and the service-by-service wiring.
 
 ## Development workflow
 
@@ -226,20 +244,25 @@ See [`docs/PRD.md`](docs/PRD.md) for full details.
 - No secret ever in code, logs, or `.ai/` memory.
 - All secrets flow through Vault (Docker network `secrets`).
 - JWT auth on WebSocket; mTLS between services.
+- Every C++ service logs through the shared `libs/cpp_log/` NDJSON logger with a redactor that masks values matching the `secret-hygiene` skill regex before write.
 - See PRD §9 and the `security-rbac-zero-trust` skill.
 
-## Current status (as of 2026-12-03 evening)
+## Current status (as of 2026-12-17)
 
-Phase 1 plan is approved. Plan docs (`docs/PRD.md`, this README) and the architecture decisions in `.ai/decisions/lorawan-mesh/` are the source of truth. Code is **partially scaffolded**:
+Phase 1 plan is approved. Plan docs (`docs/PRD.md`, this README) and the architecture decisions in `.ai/decisions/lorawan-mesh/` are the source of truth. The PRD's backend stack is now fully C++20 + liburing with shared libraries under `libs/` (decision `2026-12-06--cpp-everywhere-backend`); only the Vite frontend at `apps/web-frontend/` remains TypeScript, built once at image-build time. Code is **partially scaffolded**:
 
 | Area | State | Notes |
 |---|---|---|
-| Plan docs (`PRD.md`, `README.md`, decisions) | done | PRD §11 R1 resolved to Option 2; GPIO map recorded |
+| Plan docs (`PRD.md`, `README.md`, decisions) | done | PRD §11 R1 resolved to Option 2; GPIO map recorded; C++-everywhere backend + `libs/`+`contract/` split recorded |
 | Docker toolchain (`infra/`) | done | `pico-build` image; CMake pinned to 3.31.6 |
 | `firmware/pico-sensor/` | skeleton | I2C initialized, UART0 TX pin reserved; no BME680 driver yet |
 | `firmware/pico-tx/` | skeleton | both UARTs initialized; no AT forwarder loop yet |
 | `firmware/` UF2 builds | green | both produce 61 440-byte UF2s |
-| `apps/radio/`, `apps/gateway/`, `apps/web/`, `apps/ml/` | not started | C++20 services still ahead |
+| `apps/radio/`, `apps/ml/` | not started | C++20 + liburing services still ahead |
+| `apps/web/`, `apps/web-frontend/` | not started | C++20 HTTP server + Vite source tree still ahead |
+| `apps/gateway/` | not started | C++20 WebSocket server (hand-rolled RFC 6455) still ahead |
+| `libs/cpp_http/`, `libs/cpp_ws/`, `libs/cpp_log/` | not started | shared C++ libraries called out in PRD §4 still ahead |
+| `apps/agent/`, `apps/telegram/`, `apps/llm/` | not started | Phase 3 only |
 | Pi 5 HAT bring-up | pending hardware | needs physical Pi 5 + HAT |
 | Breadboard HAT bring-up | pending hardware | needs both Picos + HAT + BME680 wired per the GPIO map |
 

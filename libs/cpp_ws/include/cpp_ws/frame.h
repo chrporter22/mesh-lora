@@ -49,6 +49,10 @@ private:
     Frame                 pending_;
     uint64_t              payload_len_ = 0;
     bool                  masked_      = false;
+    uint8_t               mask_key_[4] = {0, 0, 0, 0};
+    // Bytes the current frame has appended to its payload, used to index
+    // into mask_key_ when XOR-unmasking client frames.
+    uint64_t              payload_offset_ = 0;
 };
 
 }  // namespace cpp_ws

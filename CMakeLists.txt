@@ -11,6 +11,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 add_compile_options(-Wall -Wextra -Wpedantic)
 
+# Third-party deps that the apps + libs need. libpqxx 6.4 (Debian bookworm)
+# ships a pkg-config file but no CMake config, so we use PkgConfig. Threads
+# uses CMake's built-in Threads module.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PQXX REQUIRED libpqxx)
+find_package(Threads REQUIRED)
+
+# CTest entry point. Per-lib CMakeLists enable their own tests via
+# `if(BUILD_TESTING) ... add_test(...) ... endif()`.
+include(CTest)
+
 # Shared libraries. Order matters: cpp_log has no deps; cpp_http depends on
 # liburing; cpp_ws depends on cpp_http (and, transitively, OpenSSL via the
 # WS upgrade handshake).

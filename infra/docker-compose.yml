@@ -2,12 +2,22 @@
 #
 # Build tools:
 #   - pico-build: ARM Cortex-M0+ toolchain for Raspberry Pi Pico firmware
-#   - cpp-build: C++20 toolchain for apps/radio, apps/gateway, apps/web, libs/, contract/
+#   - cpp-build:  C++20 toolchain for apps/radio, apps/gateway, apps/web, libs/, contract/
 #
-# Production services (radio, gateway, web, ml, postgres, vault, caddy)
-# will be added as they are implemented per docs/PRD.md §10.
+# Production services:
+#   - postgres:    stateful store (users, packets, drift_scores, model_artifacts).
+#                  schema applied via infra/postgres/init.sql on first boot.
+#   - web:         C++20 HTTP server. Static SPA + /api/auth/login + /api/health.
+#   - gateway:     stub; wired in step 3.
+#   - radio:       stub; wired in step 3.
+#
+# Networks (PRD §4):
+#   - edge:        nothing published today; will host caddy in step 6.
+#   - internal:    postgres + web + gateway + radio (no host port).
+#   - secrets:     reserved for vault in step 6.
 #
 # All builds run inside Docker per AGENTS.md `docker-testing` skill.
+# Production services also run inside Docker; never on the host.
 
 services:
   pico-build:
@@ -35,3 +45,73 @@ services:
     working_dir: /work
     command: ["--help"]
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+
+  # -------------------------------------------------------------------------
+  # Production services (PRD §4)
+  # -------------------------------------------------------------------------
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: mesh-lora-postgres
+    restart: unless-stopped
+    environment:
+      # NOTE: This is a development placeholder. In step 6 these come from
+      # Vault via the docker secrets path. WEB_DB_URL is built from this at
+      # container start.
+      POSTGRES_DB:       mesh_lora
+      POSTGRES_USER:     mesh_lora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_only_change_me}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - internal
+      - secrets
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mesh_lora -d mesh_lora"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    image: mesh-lora/cpp-build:latest
+    container_name: mesh-lora-web
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      WEB_BIND_ADDR:      0.0.0.0
+      WEB_PORT:           "8080"
+      WEB_DB_URL:         "postgresql://mesh_lora:${POSTGRES_PASSWORD:-dev_only_change_me}@postgres:5432/mesh_lora"
+      WEB_JWT_SECRET:     ${WEB_JWT_SECRET:-dev_only_change_me}
+      WEB_ADMIN_USERNAME: ${WEB_ADMIN_USERNAME:-admin}
+      WEB_ADMIN_PASSWORD: ${WEB_ADMIN_PASSWORD:-dev_only_change_me}
+      WEB_ADMIN_ORG:      ${WEB_ADMIN_ORG:-org_default}
+      WEB_SESSION_TTL:    "900"
+    # The web container runs both seed_admin (first boot, idempotent) and
+    # the web binary. seed_admin exits 0 if no admin env is set, so this is
+    # safe to run on every boot.
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        /work/build/apps/web/seed_admin
+        exec /work/build/apps/web/web
+    volumes:
+      - ..:/work
+      # Static SPA bundle. The Vite build (apps/web-frontend/dist) is mounted
+      # into apps/web/public/ at image-build time in production; here we use
+      # a host bind for dev. Production deploys would COPY into the image.
+      - ./web-frontend-bundle:/work/apps/web/public:ro
+    networks:
+      - internal
+
+networks:
+  internal:
+  secrets:
+  edge:
+
+volumes:
+  postgres-data:

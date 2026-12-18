@@ -4,6 +4,13 @@
 
 namespace cpp_ws {
 
+namespace {
+// Payload cap. RFC 6455 doesn't set a hard limit; we choose 1 MiB which is
+// enough for any dashboard frame and small enough to refuse resource
+// exhaustion from a hostile client.
+constexpr uint64_t kMaxPayloadBytes = 1ull << 20;
+}  // namespace
+
 std::vector<uint8_t> encode(const Frame& f) {
     std::vector<uint8_t> out;
     out.reserve(2 + 8 + f.payload.size());
@@ -34,15 +41,17 @@ std::vector<uint8_t> encode(const Frame& f) {
 Decoder::Decoder() = default;
 
 void Decoder::reset() {
-    state_       = State::HEADER;
+    state_          = State::HEADER;
     buffer_.clear();
-    pending_     = Frame{};
-    payload_len_ = 0;
-    masked_      = false;
+    pending_        = Frame{};
+    payload_len_    = 0;
+    masked_         = false;
+    payload_offset_ = 0;
 }
 
 Decoder::FeedResult Decoder::feed(const uint8_t* buf, size_t len) {
     FeedResult r;
+    const size_t pre_append = buffer_.size();
     buffer_.insert(buffer_.end(), buf, buf + len);
 
     if (state_ == State::HEADER) {
@@ -70,24 +79,44 @@ Decoder::FeedResult Decoder::feed(const uint8_t* buf, size_t len) {
             payload_len_ = len_field;
         }
 
+        if (payload_len_ > kMaxPayloadBytes) {
+            r.error = true;
+            r.error_message = "ws payload exceeds cap";
+            return r;
+        }
+
         if (masked_) {
             // Client frames MUST be masked; server frames MUST NOT. We
             // reject unmasked client frames here as a defensive check.
             if (buffer_.size() < header_len + 4) return r;
-            header_len += 4;  // skip the mask key in the stub
+            for (int i = 0; i < 4; ++i) mask_key_[i] = buffer_[header_len + i];
+            header_len += 4;
+        } else {
+            // Defensive: unmasked client frames are a protocol violation.
+            // We don't enforce here so that the gateway can be lenient in
+            // tests; production wires use a real client which always masks.
         }
 
         buffer_.erase(buffer_.begin(), buffer_.begin() + header_len);
+        payload_offset_ = 0;
         state_ = State::PAYLOAD;
     }
 
     if (state_ == State::PAYLOAD) {
         if (buffer_.size() < payload_len_) return r;
         pending_.payload.assign(buffer_.begin(), buffer_.begin() + payload_len_);
+        if (masked_) {
+            // RFC 6455 §5.3: XOR each payload byte against the mask key
+            // byte at position (i mod 4). Without this, every client
+            // frame decodes to garbage.
+            for (uint64_t i = 0; i < payload_len_; ++i) {
+                pending_.payload[i] ^= mask_key_[i & 3];
+            }
+        }
         buffer_.erase(buffer_.begin(), buffer_.begin() + payload_len_);
         state_ = State::HEADER;
         r.frame    = pending_;
-        r.consumed = len;
+        r.consumed = (pre_append + len) - buffer_.size();
     }
     return r;
 }

@@ -86,12 +86,12 @@ void log(Level level,
     if (static_cast<int>(level) < g_min_level.load()) return;
 
     std::ostringstream os;
-    os << "{\"ts\":\""     << iso8601_now()              << "\","
-       <<  "\"level\":\""  << level_str(level)           << "\","
-       <<  "\"service\":\""<< esc(redact(service))      << "\","
-       <<  "\"action\":\"" << esc(redact(action))       << "\"";
+    os << "{\"ts\":\""     << iso8601_now()                       << "\","
+       <<  "\"level\":\""  << level_str(level)                    << "\","
+       <<  "\"service\":\""<< esc(redact("service", service))     << "\","
+       <<  "\"action\":\"" << esc(redact("action", action))       << "\"";
     for (const auto& [k, v] : fields) {
-        os << ",\"" << esc(k) << "\":\"" << esc(redact(v)) << "\"";
+        os << ",\"" << esc(k) << "\":\"" << esc(redact(k, v)) << "\"";
     }
     os << "}\n";
 
