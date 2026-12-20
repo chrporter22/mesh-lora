@@ -8,8 +8,8 @@
 #   - postgres:    stateful store (users, packets, drift_scores, model_artifacts).
 #                  schema applied via infra/postgres/init.sql on first boot.
 #   - web:         C++20 HTTP server. Static SPA + /api/auth/login + /api/health.
-#   - gateway:     stub; wired in step 3.
-#   - radio:       stub; wired in step 3.
+#   - gateway:     C++20 WebSocket fan-out. Listens on :8081 for browser clients.
+#   - radio:       C++20 HAT driver. Reads SX1262 over UART (AT), writes to Postgres.
 #
 # Networks (PRD §4):
 #   - edge:        nothing published today; will host caddy in step 6.
@@ -105,6 +105,38 @@ services:
       # into apps/web/public/ at image-build time in production; here we use
       # a host bind for dev. Production deploys would COPY into the image.
       - ./web-frontend-bundle:/work/apps/web/public:ro
+    networks:
+      - internal
+
+  # Stub WebSocket fan-out. Listens on :8081 for browser clients
+  # (PRD §4 networking: Caddy fronts 443 → 8081 internally once wired).
+  gateway:
+    image: mesh-lora/cpp-build:latest
+    container_name: mesh-lora-gateway
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GATEWAY_PORT: "8081"
+    command: /work/build/apps/gateway/gateway
+    volumes:
+      - ..:/work
+    networks:
+      - internal
+
+  # Stub LoRa HAT reader. In production this opens /dev/ttyAMA0 and drives
+  # the SX1262 over AT commands; for P1 it just logs boot + sleeps.
+  radio:
+    image: mesh-lora/cpp-build:latest
+    container_name: mesh-lora-radio
+    restart: unless-stopped
+    environment:
+      RADIO_HAT_UART: /dev/ttyAMA0
+      RADIO_HAT_BAUD: "115200"
+    command: /work/build/apps/radio/radio
+    volumes:
+      - ..:/work
     networks:
       - internal
 
